@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">心迹 PULSE</string>
+    <string name="widget_study_timer_label">今日累计专注时长</string>
+    <string name="widget_study_timer_desc">展示今日累计专注时长</string>
+    <string name="widget_heart_rate_label">实时心率</string>
+    <string name="widget_heart_rate_desc">展示最近一次有效心率与设备连接状态</string>
+    <string name="widget_focus_label">专注状态</string>
+    <string name="widget_focus_desc">展示自习专注度（行为专注度）与可信度</string>
+    <string name="widget_important_date_label">重要日期</string>
+    <string name="widget_important_date_desc">展示距离最近目标日期还有多少天</string>
+    <string name="widget_quick_start_label">快捷开始专注</string>
+    <string name="widget_quick_start_desc">直接开始或暂停专注</string>
+</resources>
