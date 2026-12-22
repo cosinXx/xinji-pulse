@@ -168,132 +168,9 @@ fun LiquidGlassNavBar(
         scope.launch { pillPos.animateTo(current.toFloat(), pillSpring) }
     }
 
-    // 玻璃底：纯绘制轻量玻璃（零离屏层 / 零模糊 / 零着色器）。
-    // V6.3 精简为「渐变底 + 顶部反光 + 极淡内阴影 + 细描边」；LITE 档位再省略品牌柔光层。
-    // Brush 全部在 drawWithCache 中只构建一次，避免每帧分配。
     val isLight = colors.tint.red > 0.5f
     val lite = quality == GlassQuality.LITE
     val full = quality == GlassQuality.FULL
-    val glassBase = Modifier.drawWithCache {
-        val corner = CornerRadius(BarCornerRadius.toPx())
-        val stroke = 0.9.dp.toPx()
-        // 三档明显不同的玻璃通透度：完整最通透（能看到底图极光），均衡适中，轻量最实
-        val baseAlpha = when (quality) {
-            GlassQuality.FULL -> if (isLight) 0.74f else 0.60f
-            GlassQuality.LITE -> if (isLight) 0.94f else 0.86f
-            else -> if (isLight) 0.86f else 0.72f
-        }
-        val base = Brush.verticalGradient(
-            colors = listOf(
-                colors.tint.copy(alpha = baseAlpha.coerceAtMost(0.96f)),
-                colors.tint.copy(alpha = (baseAlpha - 0.10f).coerceAtMost(0.96f))
-            )
-        )
-        // 左上品牌柔光：完整档最强，均衡档保留，轻量档关闭
-        val brandGlow = if (!lite) {
-            Brush.radialGradient(
-                colors = listOf(
-                    colors.brand.copy(
-                        alpha = if (full) (if (isLight) 0.22f else 0.26f) else (if (isLight) 0.14f else 0.16f)
-                    ),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * 0.14f, 0f),
-                radius = size.width * if (full) 0.58f else 0.50f
-            )
-        } else {
-            null
-        }
-        // 完整档额外：右上冷色折射高光（模拟玻璃边缘色散）
-        val coolGlow = if (full) {
-            Brush.radialGradient(
-                colors = listOf(
-                    Color(0xFFB8FFF0).copy(alpha = if (isLight) 0.22f else 0.16f),
-                    Color.Transparent
-                ),
-                center = Offset(size.width * 0.88f, 0f),
-                radius = size.width * 0.42f
-            )
-        } else {
-            null
-        }
-        // 顶部玻璃反光：完整档带斜向镜面反射，轻量档几乎无高光
-        val sheen = if (full) {
-            Brush.linearGradient(
-                colors = listOf(
-                    Color.White.copy(alpha = if (isLight) 0.34f else 0.22f),
-                    Color.Transparent
-                ),
-                start = Offset(size.width * 0.08f, 0f),
-                end = Offset(size.width * 0.72f, size.height)
-            )
-        } else {
-            Brush.verticalGradient(
-                0f to colors.rimTop.copy(alpha = if (lite) (if (isLight) 0.18f else 0.10f) else (if (isLight) 0.44f else 0.30f)),
-                0.38f to Color.Transparent
-            )
-        }
-        // 底部极淡内阴影（玻璃厚度感）
-        val bottomShade = Brush.verticalGradient(
-            0.70f to Color.Transparent,
-            1f to Color.Black.copy(alpha = if (full) 0.16f else if (lite) 0.05f else 0.10f)
-        )
-        // 描边：完整档更亮更立体
-        val rim = Brush.verticalGradient(
-            colors = listOf(
-                colors.rimTop.copy(
-                    alpha = when (quality) {
-                        GlassQuality.FULL -> if (isLight) 0.95f else 0.88f
-                        GlassQuality.LITE -> if (isLight) 0.40f else 0.28f
-                        else -> if (isLight) 0.85f else 0.70f
-                    }
-                ),
-                colors.rimTop.copy(alpha = if (full) 0.36f else 0.20f),
-                colors.rimBottom.copy(alpha = if (full) 0.62f else 0.40f)
-            )
-        )
-        onDrawBehind {
-            drawRoundRect(brush = base, cornerRadius = corner)
-            if (brandGlow != null) drawRoundRect(brush = brandGlow, cornerRadius = corner)
-            if (coolGlow != null) drawRoundRect(brush = coolGlow, cornerRadius = corner)
-            drawRoundRect(brush = sheen, cornerRadius = corner)
-            drawRoundRect(brush = bottomShade, cornerRadius = corner)
-            drawRoundRect(
-                brush = rim,
-                topLeft = Offset(stroke / 2f, stroke / 2f),
-                size = Size(size.width - stroke, size.height - stroke),
-                style = Stroke(stroke),
-                cornerRadius = corner
-            )
-            if (full) {
-                // 完整档：内层发丝线 + 顶部镜面高光条，玻璃层次最丰富
-                drawRoundRect(
-                    color = colors.hairline,
-                    topLeft = Offset(stroke * 2f, stroke * 2f),
-                    size = Size(
-                        (size.width - stroke * 4f).coerceAtLeast(0f),
-                        (size.height - stroke * 4f).coerceAtLeast(0f)
-                    ),
-                    style = Stroke(stroke * 0.6f),
-                    cornerRadius = CornerRadius((BarCornerRadius.toPx() - stroke * 1.5f).coerceAtLeast(0f))
-                )
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color.White.copy(alpha = if (isLight) 0.50f else 0.34f),
-                            Color.Transparent
-                        ),
-                        startX = size.width * 0.18f,
-                        endX = size.width * 0.62f
-                    ),
-                    topLeft = Offset(size.width * 0.18f, stroke * 1.8f),
-                    size = Size(size.width * 0.44f, stroke * 0.9f),
-                    cornerRadius = CornerRadius(stroke * 0.45f)
-                )
-            }
-        }
-    }
 
     Box(
         modifier = modifier
@@ -306,10 +183,7 @@ fun LiquidGlassNavBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(BarHeight)
-                // V6.3：去掉 Modifier.shadow（elevation 阴影会额外创建渲染层并绘制模糊阴影）；
-                // 悬浮层次改由半透明渐变底 + 顶部反光 + 0.9dp 细描边 + 极淡底部内阴影承担
-                .clip(shape)
-                .then(glassBase)
+                // 悬浮层次由参考 LiquidGlass 光学模型的玻璃底 + 投影承担（不裁剪外层，保留投影）
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -426,6 +300,23 @@ fun LiquidGlassNavBar(
                     }
                 }
         ) {
+            // 底部导航玻璃底：磨砂毛玻璃（整片柔化背景 + 透明底色 + 克制的边缘光照）
+            LiquidGlassBackdrop(
+                modifier = Modifier.matchParentSize(),
+                cornerRadius = BarCornerRadius,
+                material = GlassMaterial.Clear,
+                tintAlpha = when (quality) {
+                    GlassQuality.FULL -> 0.62f
+                    GlassQuality.LITE -> 0.94f
+                    else -> 0.68f
+                },
+                refraction = if (full) 0.9f else 0.78f,
+                dispersion = 0.12f,
+                blur = if (full) 6.dp else 5.dp,
+                saturation = 1.4f,
+                strength = 0.35f,
+                shadowElevation = 10.dp
+            )
             if (count > 0) {
                 // 滑动玻璃药丸：位于图标 / 文字之下，位移与缩放全部在绘制阶段完成
                 Box(
@@ -440,83 +331,30 @@ fun LiquidGlassNavBar(
                             scaleY = s
                         }
                         .padding(horizontal = PillHorizontalInset, vertical = PillVerticalInset)
-                        .drawWithCache {
-                            val r = CornerRadius(PillCornerRadius.toPx())
-                            val stroke = 1.dp.toPx()
-                            // 凸起镜片玻璃：档位越高越通透、高光与描边越丰富；轻量档为简单色块
-                            val fillTop = when (quality) {
-                                GlassQuality.FULL -> if (isLight) 0.42f else 0.44f
-                                GlassQuality.LITE -> if (isLight) 0.22f else 0.20f
-                                else -> if (isLight) 0.30f else 0.32f
-                            }
-                            val fill = Brush.verticalGradient(
-                                colors = listOf(
-                                    colors.brand.copy(alpha = fillTop),
-                                    colors.brand.copy(alpha = fillTop * 0.45f)
-                                )
-                            )
-                            val topSheen = if (lite) null else Brush.verticalGradient(
-                                0f to colors.rimTop.copy(
-                                    alpha = if (full) (if (isLight) 0.88f else 0.72f) else (if (isLight) 0.72f else 0.56f)
-                                ),
-                                0.50f to Color.Transparent
-                            )
-                            val rim = if (lite) {
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        colors.brand.copy(alpha = 0.45f),
-                                        colors.brand.copy(alpha = 0.18f)
-                                    )
-                                )
-                            } else {
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        colors.rimTop.copy(alpha = if (full) 1.0f else 0.90f),
-                                        colors.brand.copy(alpha = if (full) 0.60f else 0.44f),
-                                        colors.brand.copy(alpha = if (full) 0.32f else 0.20f)
-                                    )
-                                )
-                            }
-                            onDrawBehind {
-                                drawRoundRect(brush = fill, cornerRadius = r)
-                                if (topSheen != null) drawRoundRect(brush = topSheen, cornerRadius = r)
-                                drawRoundRect(
-                                    brush = rim,
-                                    topLeft = Offset(stroke / 2f, stroke / 2f),
-                                    size = Size(size.width - stroke, size.height - stroke),
-                                    style = Stroke(stroke),
-                                    cornerRadius = r
-                                )
-                                if (full) {
-                                    // 完整档：镜片内层反光边 + 顶部高光条
-                                    drawRoundRect(
-                                        color = Color.White.copy(alpha = if (isLight) 0.36f else 0.22f),
-                                        topLeft = Offset(stroke * 1.8f, stroke * 1.8f),
-                                        size = Size(
-                                            (size.width - stroke * 3.6f).coerceAtLeast(0f),
-                                            (size.height - stroke * 3.6f).coerceAtLeast(0f)
-                                        ),
-                                        style = Stroke(stroke * 0.6f),
-                                        cornerRadius = CornerRadius((PillCornerRadius.toPx() - stroke * 1.4f).coerceAtLeast(0f))
-                                    )
-                                    drawRoundRect(
-                                        brush = Brush.horizontalGradient(
-                                            colors = listOf(
-                                                Color.Transparent,
-                                                Color.White.copy(alpha = if (isLight) 0.65f else 0.48f),
-                                                Color.Transparent
-                                            ),
-                                            startX = size.width * 0.22f,
-                                            endX = size.width * 0.78f
-                                        ),
-                                        topLeft = Offset(size.width * 0.22f, stroke * 1.6f),
-                                        size = Size(size.width * 0.56f, stroke * 0.9f),
-                                        cornerRadius = CornerRadius(stroke * 0.45f)
-                                    )
-                                }
-                            }
-                        }
-                )
+                ) {
+                    // 选中药丸：参考组件的 travel lens —— 清晰透镜玻璃 + 品牌色调 + 完整边缘光照
+                    LiquidGlassBackdrop(
+                        modifier = Modifier.matchParentSize(),
+                        cornerRadius = PillCornerRadius,
+                        material = GlassMaterial.Clear,
+                        tintColor = colors.brand,
+                        tintAlpha = when (quality) {
+                            GlassQuality.FULL -> if (isLight) 0.20f else 0.24f
+                            GlassQuality.LITE -> 0.90f
+                            else -> if (isLight) 0.26f else 0.30f
+                        },
+                        refraction = 0.72f,
+                        dispersion = 0.12f,
+                        blur = 0.dp,
+                        saturation = 1.35f,
+                        strength = 1f,
+                        rimWidth = 1f,
+                        fresnel = 1f,
+                        inner = 1f,
+                        reflection = 1f,
+                        caustic = 1f
+                    )
+                }
             }
 
             Row(

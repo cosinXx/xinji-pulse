@@ -154,6 +154,16 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         }
     }
 
+    /** 专注进行中从普通计时切换到生理监测：设备已连接则原地升级，否则提示去连接 */
+    fun enablePhysiologyForSession(onBlocked: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            val ok = container.studySessionManager.enablePhysiologyForActiveSession()
+            if (!ok) {
+                onBlocked("正在普通专注计时：连接心率设备后会自动开启生理监测，也可以点击「去连接」。")
+            }
+        }
+    }
+
     fun pause() {
         viewModelScope.launch { container.studySessionManager.pauseStudy() }
     }

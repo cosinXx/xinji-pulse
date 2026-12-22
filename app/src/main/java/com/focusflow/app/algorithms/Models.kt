@@ -2,7 +2,7 @@ package com.focusflow.app.algorithms
 
 /** 算法版本与参数版本（用于报告与 Algorithm Lab 追溯） */
 object AlgorithmVersion {
-    const val VERSION = "6.6.3"
+    const val VERSION = "6.7.3"
     /** 算法参数版本：参数调整时递增，历史记录可追溯 */
     const val PARAMS_VERSION = "params-6.6"
 }

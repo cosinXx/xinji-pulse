@@ -13,8 +13,8 @@ android {
         applicationId = "com.focusflow.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "6.6.3"
+        versionCode = 26
+        versionName = "6.7.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

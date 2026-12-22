@@ -315,6 +315,64 @@ class StudySessionManager(
     }
 
     /**
+     * 专注进行中把「普通专注计时」升级为「生理监测」：
+     * 保留已记录时长与会话，不中断计时；设备已连接时立即开始采集心率并重新校准。
+     * @return true = 当前已是生理监测（或会话不存在，无需处理）；false = 仍未连接设备，无法升级
+     */
+    suspend fun enablePhysiologyForActiveSession(): Boolean = withContext(workDispatcher) {
+        val s = _state.value
+        if (s.status == StudyStatus.IDLE) return@withContext true
+        if (s.mode == StudyMode.PHYSIOLOGY) return@withContext true
+        if (container.bleManager.connectionStatus.value.state != BleConnectionState.CONNECTED) {
+            return@withContext false
+        }
+        upgradeActiveSessionToPhysiology(
+            now = System.currentTimeMillis(),
+            title = "手动开启生理监测",
+            detail = "在普通专注计时中切换为生理监测：保留已计时长，开始采集心率并重新校准",
+            source = "user"
+        )
+        true
+    }
+
+    /** 普通计时中连接设备 / 手动切换时，将会话原地升级为生理监测（不重置计时） */
+    private suspend fun upgradeActiveSessionToPhysiology(
+        now: Long,
+        title: String,
+        detail: String,
+        source: String
+    ): Boolean {
+        val s = _state.value
+        if (s.status == StudyStatus.IDLE || s.mode == StudyMode.PHYSIOLOGY) return false
+        _state.value = s.copy(mode = StudyMode.PHYSIOLOGY)
+        // 生理分析从升级时刻重新开始，需要重新完成初始校准
+        container.algorithmEngine.reset()
+        calibrationLogged = false
+        hrInterruptedLogged = false
+        disconnectLogged = false
+        hrRecoveredPending = false
+        sessionValidBpms.clear()
+        provisionalBaselineLogged = false
+        sustainedStress.reset()
+        lowFocusSince = 0L
+        lowFocusAlerted = false
+        lastReadingUiRefreshAt = 0L
+        lastSnapshotStatus = null
+        logEvent(s.sessionId, "MODE_UPGRADED", title, detail, source, now)
+        val id = s.sessionId
+        if (id != null) {
+            runCatching {
+                val session = container.studyRepository.getSession(id)
+                if (session != null) container.studyRepository.updateSession(session.copy(mode = "physiology"))
+            }.onFailure { logError("upgradeMode", it) }
+        }
+        syncMonitorService()
+        updateWidgetNow()
+        refreshStudyUi(now, _liveMetrics.value)
+        return true
+    }
+
+    /**
      * 应用退出时自动暂停（由 Activity.onDestroy(isFinishing) / Service.onTaskRemoved 触发）：
      * 暂停正在进行的专注会话、独立正向计时与番茄钟；倒计时保持后台提醒不受影响。
      */
@@ -828,6 +886,14 @@ class StudySessionManager(
                             )
                         }
                         disconnectLogged = false
+                    } else if (active && s.mode == StudyMode.TIMER_ONLY) {
+                        // 普通计时期间连接设备：自动升级为生理监测，保留已计时长
+                        upgradeActiveSessionToPhysiology(
+                            now = System.currentTimeMillis(),
+                            title = "已连接设备，自动开启生理监测",
+                            detail = "普通专注计时期间连接心率设备：保留已计时长，自动升级为生理监测并开始采集心率",
+                            source = "sensor"
+                        )
                     }
                 }
                 BleConnectionState.DISCONNECTED,
@@ -1369,7 +1435,7 @@ class StudySessionManager(
                     base.copy(
                         state = StudyState.PAUSED,
                         label = "已暂停计时",
-                        detail = "普通专注计时已暂停，点击继续恢复",
+                        detail = "普通专注计时已暂停，点击继续恢复；连接设备后可开启生理监测",
                         sessionActive = true,
                         monitoringPhysiology = false
                     )
@@ -1377,7 +1443,7 @@ class StudySessionManager(
                     base.copy(
                         state = StudyState.DISCONNECTED,
                         label = "普通专注计时模式",
-                        detail = "记录自习时长与行为专注度，不进行生理监测",
+                        detail = "记录时长与行为专注度；连接心率设备后会自动开启生理监测",
                         sessionActive = true,
                         monitoringPhysiology = false
                     )

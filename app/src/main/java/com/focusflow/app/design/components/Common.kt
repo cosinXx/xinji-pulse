@@ -62,8 +62,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focusflow.app.algorithms.FocusResult
 import com.focusflow.app.design.PulseMotion
+import com.focusflow.app.design.glass.GlassMaterial
 import com.focusflow.app.design.glass.GlassQuality
 import com.focusflow.app.design.glass.GlassTheme
+import com.focusflow.app.design.glass.LiquidGlassBackdrop
 import com.focusflow.app.design.theme.MonoFamily
 import com.focusflow.app.design.theme.PulseColors
 import com.focusflow.app.design.theme.SoraFamily
@@ -76,10 +78,10 @@ val PanelCorner = 24.dp
 val PanelCornerCompact = 18.dp
 
 /**
- * 内容主面板：随「液态玻璃效果档位」呈现明显不同的材质（全部为纯绘制，无模糊/着色器/离屏层）：
- *  - FULL 完整：半透明通透玻璃底 + 品牌柔光 + 斜向高光 + 渐变双层描边；
- *  - BALANCED 均衡：微透底 + 顶部轻高光 + 细描边；
- *  - LITE 轻量：不透明深墨/纸感平面 + 发丝线，最省电。
+ * 内容主面板：高可读性的实色卡片（不再使用背景折射 / 发光玻璃）。
+ *
+ * 液态玻璃只保留在底部导航栏、分段开关与操作按钮等交互控件上；内容卡片保持
+ * 稳定的不透明渐变底 + 顶部极淡高光 + 发丝描边，保证文字与图表始终清晰。
  */
 @Composable
 fun InkPanel(
@@ -91,110 +93,29 @@ fun InkPanel(
 ) {
     val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val interaction = remember { MutableInteractionSource() }
-    val quality = GlassTheme.quality
-    val glass = GlassTheme.colors
     val isLight = PulseColors.isLight
     val panelTop = PulseColors.panelTop
     val panelBottom = PulseColors.panelBottom
     val hairline = PulseColors.hairline
-    val mint = PulseColors.mint
 
     val panelModifier = Modifier.drawWithCache {
         val r = CornerRadius(cornerRadius.toPx())
         val stroke = 1.dp.toPx()
-        when (quality) {
-            GlassQuality.FULL -> {
-                // 通透玻璃底：保留底图极光透出
-                val baseAlphaTop = if (isLight) 0.76f else 0.80f
-                val baseAlphaBottom = if (isLight) 0.60f else 0.64f
-                val base = Brush.verticalGradient(
-                    colors = listOf(
-                        panelTop.copy(alpha = baseAlphaTop),
-                        panelBottom.copy(alpha = baseAlphaBottom)
-                    )
-                )
-                // 左上品牌柔光
-                val glow = Brush.radialGradient(
-                    colors = listOf(mint.copy(alpha = if (isLight) 0.12f else 0.16f), Color.Transparent),
-                    center = Offset(size.width * 0.10f, 0f),
-                    radius = size.width * 0.75f
-                )
-                // 斜向镜面高光
-                val sheen = Brush.linearGradient(
-                    colors = listOf(
-                        Color.White.copy(alpha = if (isLight) 0.20f else 0.10f),
-                        Color.Transparent
-                    ),
-                    start = Offset.Zero,
-                    end = Offset(size.width * 0.85f, size.height * 0.95f)
-                )
-                // 渐变外描边（上亮下淡）
-                val rim = Brush.verticalGradient(
-                    colors = listOf(
-                        glass.rimTop.copy(alpha = if (isLight) 0.90f else 0.62f),
-                        glass.rimBottom.copy(alpha = if (isLight) 0.55f else 0.30f)
-                    )
-                )
-                onDrawBehind {
-                    drawRoundRect(brush = base, cornerRadius = r)
-                    drawRoundRect(brush = glow, cornerRadius = r)
-                    drawRoundRect(brush = sheen, cornerRadius = r)
-                    drawRoundRect(
-                        brush = rim,
-                        topLeft = Offset(stroke / 2f, stroke / 2f),
-                        size = Size(size.width - stroke, size.height - stroke),
-                        style = Stroke(stroke),
-                        cornerRadius = r
-                    )
-                    // 内层发丝线：玻璃厚度
-                    drawRoundRect(
-                        color = glass.hairline,
-                        topLeft = Offset(stroke * 1.6f, stroke * 1.6f),
-                        size = Size(
-                            (size.width - stroke * 3.2f).coerceAtLeast(0f),
-                            (size.height - stroke * 3.2f).coerceAtLeast(0f)
-                        ),
-                        style = Stroke(stroke * 0.5f),
-                        cornerRadius = CornerRadius((cornerRadius.toPx() - stroke * 1.2f).coerceAtLeast(0f))
-                    )
-                }
-            }
-            GlassQuality.BALANCED -> {
-                val base = Brush.verticalGradient(
-                    colors = listOf(
-                        panelTop.copy(alpha = if (isLight) 0.90f else 0.92f),
-                        panelBottom.copy(alpha = if (isLight) 0.82f else 0.86f)
-                    )
-                )
-                val sheen = Brush.verticalGradient(
-                    0f to Color.White.copy(alpha = if (isLight) 0.10f else 0.05f),
-                    0.42f to Color.Transparent
-                )
-                onDrawBehind {
-                    drawRoundRect(brush = base, cornerRadius = r)
-                    drawRoundRect(brush = sheen, cornerRadius = r)
-                    drawRoundRect(
-                        color = hairline,
-                        topLeft = Offset(stroke / 2f, stroke / 2f),
-                        size = Size(size.width - stroke, size.height - stroke),
-                        style = Stroke(stroke),
-                        cornerRadius = r
-                    )
-                }
-            }
-            GlassQuality.LITE -> {
-                val base = Brush.verticalGradient(colors = listOf(panelTop, panelBottom))
-                onDrawBehind {
-                    drawRoundRect(brush = base, cornerRadius = r)
-                    drawRoundRect(
-                        color = hairline,
-                        topLeft = Offset(stroke / 2f, stroke / 2f),
-                        size = Size(size.width - stroke, size.height - stroke),
-                        style = Stroke(stroke),
-                        cornerRadius = r
-                    )
-                }
-            }
+        val base = Brush.verticalGradient(colors = listOf(panelTop, panelBottom))
+        val sheen = Brush.verticalGradient(
+            0f to Color.White.copy(alpha = if (isLight) 0.14f else 0.05f),
+            0.32f to Color.Transparent
+        )
+        onDrawBehind {
+            drawRoundRect(brush = base, cornerRadius = r)
+            drawRoundRect(brush = sheen, cornerRadius = r)
+            drawRoundRect(
+                color = hairline,
+                topLeft = Offset(stroke / 2f, stroke / 2f),
+                size = Size(size.width - stroke, size.height - stroke),
+                style = Stroke(stroke),
+                cornerRadius = r
+            )
         }
     }
 
@@ -316,7 +237,7 @@ fun PageHeader(
     }
 }
 
-/** 主操作按钮：薄荷实心胶囊 + 按压缩放 */
+/** 主操作按钮：参考 LiquidGlass 的 clear 玻璃胶囊（品牌色调 + 真实折射 + 边缘光照 + 投影） */
 @Composable
 fun PrimaryButton(
     text: String,
@@ -328,32 +249,53 @@ fun PrimaryButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, spring(0.6f, 700f), label = "btnScale")
-    val bgBrush = remember(enabled, color) {
-        if (!enabled) {
-            Brush.horizontalGradient(listOf(PulseColors.surfaceTint, PulseColors.surfaceTint))
-        } else {
-            Brush.horizontalGradient(listOf(color, color.copy(alpha = 0.82f)))
-        }
-    }
+    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, spring(0.6f, 700f), label = "btnScale")
+    val quality = GlassTheme.quality
+    val isLight = PulseColors.isLight
     Box(
         modifier = modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(CircleShape)
-            .background(bgBrush)
-            .then(
-                if (!enabled) Modifier.border(1.dp, PulseColors.hairline, CircleShape) else Modifier
-            )
             .clickable(
                 interactionSource = interaction,
                 indication = null,
                 enabled = enabled,
                 onClick = onClick
-            )
-            .padding(horizontal = 24.dp, vertical = 15.dp),
+            ),
         contentAlignment = Alignment.Center
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (enabled) {
+            LiquidGlassBackdrop(
+                modifier = Modifier.matchParentSize(),
+                cornerRadius = 100.dp,
+                material = GlassMaterial.Clear,
+                tintColor = color,
+                tintAlpha = when (quality) {
+                    GlassQuality.FULL -> 0.76f
+                    GlassQuality.LITE -> 0.90f
+                    else -> 0.80f
+                },
+                refraction = 0.72f,
+                dispersion = 0.12f,
+                blur = 0.dp,
+                saturation = 1.25f,
+                strength = 1f,
+                shadowElevation = 6.dp
+            )
+        } else {
+            LiquidGlassBackdrop(
+                modifier = Modifier.matchParentSize(),
+                cornerRadius = 100.dp,
+                material = GlassMaterial.Clear,
+                tintColor = if (isLight) Color(0xFFE7ECEA) else PulseColors.surfaceTint,
+                tintAlpha = 0.94f,
+                refraction = 0f,
+                strength = 0.3f
+            )
+        }
+        Row(
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 15.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             if (icon != null) {
                 Icon(
                     imageVector = icon,
@@ -374,7 +316,7 @@ fun PrimaryButton(
     }
 }
 
-/** 次级按钮：发丝描边胶囊 */
+/** 次级按钮：参考 LiquidGlass 的 clear 玻璃胶囊（透明折射 + 边缘光照 + 投影） */
 @Composable
 fun GhostButton(
     text: String,
@@ -385,30 +327,43 @@ fun GhostButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, spring(0.6f, 700f), label = "ghostScale")
-    Row(
+    val scale by animateFloatAsState(if (pressed) 0.96f else 1f, spring(0.6f, 700f), label = "ghostScale")
+    val isLight = PulseColors.isLight
+    Box(
         modifier = modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(CircleShape)
-            .background(PulseColors.surfaceTint)
-            .border(1.dp, PulseColors.hairline, CircleShape)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 18.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
+        LiquidGlassBackdrop(
+            modifier = Modifier.matchParentSize(),
+            cornerRadius = 100.dp,
+            material = GlassMaterial.Clear,
+            tintAlpha = if (isLight) 0.50f else 0.46f,
+            refraction = 0.64f,
+            dispersion = 0.12f,
+            blur = 0.dp,
+            saturation = 1.2f,
+            strength = 1f,
+            shadowElevation = 4.dp
+        )
+        Row(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(text = text, color = tint, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         }
-        Text(text = text, color = tint, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }
 
-/** 圆形图标按钮（发丝描边） */
+/** 圆形图标按钮：参考 LiquidGlass 的圆形 clear 玻璃（透明折射 + 边缘光照） */
 @Composable
 fun IconButtonGhost(
     icon: ImageVector,
@@ -418,12 +373,10 @@ fun IconButtonGhost(
     size: Dp = 40.dp,
     tint: Color = PulseColors.textSecondary
 ) {
+    val isLight = PulseColors.isLight
     Box(
         modifier = modifier
             .size(size)
-            .clip(CircleShape)
-            .background(PulseColors.surfaceTint)
-            .border(1.dp, PulseColors.hairline, CircleShape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -431,6 +384,18 @@ fun IconButtonGhost(
             ),
         contentAlignment = Alignment.Center
     ) {
+        LiquidGlassBackdrop(
+            modifier = Modifier.matchParentSize(),
+            cornerRadius = 100.dp,
+            material = GlassMaterial.Clear,
+            tintAlpha = if (isLight) 0.50f else 0.46f,
+            refraction = 0.58f,
+            dispersion = 0.12f,
+            blur = 0.dp,
+            saturation = 1.15f,
+            strength = 1f,
+            shadowElevation = 3.dp
+        )
         Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(18.dp))
     }
 }

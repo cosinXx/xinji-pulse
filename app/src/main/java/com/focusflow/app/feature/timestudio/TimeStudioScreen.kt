@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Pause
@@ -134,13 +135,14 @@ fun TimeStudioScreen(vm: TimeStudioViewModel, navController: NavController) {
             .padding(top = 10.dp, bottom = com.focusflow.app.design.components.MainScreenBottomSpace + 20.dp)
     ) {
         val onOpenAlerts: () -> Unit = remember(navController) { { navController.navigate("alerts") } }
+        val onOpenPhysiology: () -> Unit = remember(navController) { { navController.navigate("physiology") } }
         PageHeader(
             eyebrow = "FOCUS · TIME STUDIO",
             title = "专注",
             subtitle = "专注状态 · 正向计时 · 倒计时 · 番茄钟 · 重要日期"
         )
         Spacer(Modifier.height(14.dp))
-        FocusStatusStrip(vm = vm, onOpenAlerts = onOpenAlerts)
+        FocusStatusStrip(vm = vm, onOpenAlerts = onOpenAlerts, onOpenPhysiology = onOpenPhysiology)
         Spacer(Modifier.height(16.dp))
         // 明确标注：下方四个小工具只是辅助工具，不计入专注时长
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -172,7 +174,11 @@ fun TimeStudioScreen(vm: TimeStudioViewModel, navController: NavController) {
 }
 
 @Composable
-private fun FocusStatusStrip(vm: TimeStudioViewModel, onOpenAlerts: () -> Unit) {
+private fun FocusStatusStrip(
+    vm: TimeStudioViewModel,
+    onOpenAlerts: () -> Unit,
+    onOpenPhysiology: () -> Unit
+) {
     val ui by vm.studyUi.collectAsStateWithLifecycle()
     val studyState by vm.studyState.collectAsStateWithLifecycle()
     val live by vm.liveMetrics.collectAsStateWithLifecycle()
@@ -217,6 +223,31 @@ private fun FocusStatusStrip(vm: TimeStudioViewModel, onOpenAlerts: () -> Unit) 
                 )
             }
             GhostButton(text = "提醒", onClick = onOpenAlerts)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onOpenPhysiology
+                ),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MicroLabel(
+                "心理检测 · 生理状态（心率 / HRV / 压力）",
+                color = PulseColors.textSecondary,
+                fontSize = 9,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                Icons.Rounded.ChevronRight,
+                contentDescription = "查看心理检测",
+                tint = PulseColors.mint,
+                modifier = Modifier.size(16.dp)
+            )
         }
         // ── 专注力实时展示：与首页同源（同一 StudySessionManager），会话进行中即联动 ──
         if (active) {

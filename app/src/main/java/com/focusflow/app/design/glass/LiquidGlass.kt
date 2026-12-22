@@ -1,135 +1,226 @@
 package com.focusflow.app.design.glass
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
+import android.os.Build
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.focusflow.app.design.theme.PulseColors
+
+/** 液态玻璃材质：clear = 透明折射玻璃，tinted = 实色玻璃（带同一套边缘光照） */
+enum class GlassMaterial { Clear, Tinted }
 
 /**
- * 液态玻璃材质容器（V6.3 轻量版）。
+ * 液态玻璃背景层：移植 https://www.shenduzhiyou.com（LiquidGlass，MIT）的光学模型。
  *
- * 旧版会录制调用方 backdrop 到 GraphicsLayer，并用 AGSL 折射着色器 / RenderEffect 高斯模糊
- * 重绘背景，存在离屏图层与逐帧模糊开销。V6.3 起统一改为纯绘制轻量玻璃：
- *  - 半透明垂直渐变底（保留透底层次）；
- *  - 顶部斜向微高光（LITE 档位关闭）；
- *  - 1dp 渐变细描边 + 可选发丝内线（仅 FULL 档位）；
- * 零离屏层、零 RenderEffect、零着色器。
+ * 从 [LocalAppBackdrop] 取整屏背景底片，在 AGSL 着色器中按自身屏幕位置做边缘折射、色散、
+ * 边缘磨砂 / 中心锐利、顶部反射、内阴影、侧缘高光、菲涅尔与底部暖色焦散；文字与图标由调用方
+ * 作为独立内容层绘制在玻璃之上，因此保持锐利清晰。
  *
- * 所有旧参数（backdrop / refraction / chroma / blurRadius / sweep 等）保持签名兼容，
- * 仅作为视觉/档位语义保留，不再触发高成本渲染。
+ * 降级策略：
+ *  - LITE 轻量档：不透明平面 + 发丝线（最省电）；
+ *  - API < 33 或未录制到底片：参考组件库 CSS fallback 的纯绘制玻璃（半透明底 + 顶部微光 + 亮边）。
  */
-@Suppress("UNUSED_PARAMETER")
 @Composable
-fun LiquidGlassSurface(
+fun LiquidGlassBackdrop(
     modifier: Modifier = Modifier,
-    backdrop: GraphicsLayer? = null,
-    cornerRadius: Dp = 28.dp,
-    tint: Color = GlassTheme.colors.tint,
-    tintAlpha: Float = 0.16f,
-    refraction: Float = 0.10f,
-    chroma: Float = 0.035f,
-    blurRadius: Dp = 14.dp,
-    rimStrength: Float = 0.9f,
-    sweep: Float = -1f,
-    sweepStrength: Float = 0f,
-    content: @Composable BoxScope.() -> Unit = {}
+    cornerRadius: Dp = 24.dp,
+    material: GlassMaterial = GlassMaterial.Clear,
+    tintColor: Color = Color.Unspecified,
+    tintAlpha: Float = 0.6f,
+    refraction: Float = 1f,
+    dispersion: Float = 0.12f,
+    blur: Dp = 0.dp,
+    saturation: Float = 1f,
+    strength: Float = 1f,
+    edgeClear: Float = 0.2f,
+    rim: Float = 1f,
+    rimWidth: Float = 1f,
+    fresnel: Float = 1f,
+    inner: Float = 1f,
+    reflection: Float = 1f,
+    caustic: Float = 1f,
+    shadowElevation: Dp = 0.dp
 ) {
     val colors = GlassTheme.colors
-    val quality = GlassTheme.quality
-    val shape = RoundedCornerShape(cornerRadius)
+    val isLight = colors.tint.red > 0.5f
+    val customTint = tintColor != Color.Unspecified
+    val bodyTint = if (!customTint) {
+        if (isLight) Color.White else Color.Black
+    } else {
+        tintColor
+    }
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val backdrop: GraphicsLayer? = LocalAppBackdrop.current
 
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .drawWithCache {
-                val r = CornerRadius(cornerRadius.toPx())
-                val stroke = 1.dp.toPx()
-                // 半透明渐变底：上亮下淡，保持玻璃透底感
-                val base = Brush.verticalGradient(
-                    colors = listOf(
-                        tint.copy(alpha = (tintAlpha + 0.10f).coerceAtMost(0.9f)),
-                        tint.copy(alpha = (tintAlpha * 0.7f + 0.04f).coerceAtMost(0.9f))
-                    )
-                )
-                // 渐变细描边：上亮下淡
-                val rimAlpha = rimStrength.coerceIn(0.35f, 1f)
-                val rim = Brush.verticalGradient(
-                    colors = listOf(
-                        colors.rimTop.copy(alpha = colors.rimTop.alpha * rimAlpha),
-                        colors.rimBottom
-                    )
-                )
-                // 顶部微高光：仅均衡 / 完整档位保留，LITE 档位直接省略
-                val sheen = if (quality != GlassQuality.LITE) {
-                    Brush.linearGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.08f), Color.Transparent),
-                        start = Offset.Zero,
-                        end = Offset(size.width * 0.7f, size.height * 0.9f)
-                    )
-                } else {
-                    null
+    var rootPos by remember { mutableStateOf(Offset.Zero) }
+    var sizePx by remember { mutableStateOf(IntSize.Zero) }
+
+    val quality = GlassTheme.quality
+    val apiOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    val useShader = quality != GlassQuality.LITE && apiOk && backdrop != null && sizePx.width > 0
+    val density = LocalDensity.current.density
+    val full = quality == GlassQuality.FULL
+    val radiusPx = with(LocalDensity.current) { cornerRadius.toPx() }
+    val blurPx = with(LocalDensity.current) { blur.toPx() }
+    val effectiveStrength = strength * if (full) 1f else 0.92f
+
+    val effect = remember(
+        useShader, sizePx, radiusPx, density, material, bodyTint, tintAlpha, refraction, dispersion,
+        blurPx, saturation, effectiveStrength, edgeClear, rim, rimWidth, fresnel, inner, reflection, caustic
+    ) {
+        if (!useShader) {
+            null
+        } else {
+            LiquidGlassShader.createLiquidEffect(
+                width = sizePx.width.toFloat(),
+                height = sizePx.height.toFloat(),
+                cornerRadiusPx = radiusPx,
+                density = density,
+                textured = material == GlassMaterial.Clear,
+                tintColor = bodyTint,
+                tintAlpha = tintAlpha,
+                surfaceColor = PulseColors.bg,
+                refraction = refraction,
+                dispersion = dispersion,
+                blurPx = blurPx,
+                saturation = saturation,
+                strength = effectiveStrength,
+                edgeClear = edgeClear,
+                rimTune = rim,
+                rimWidth = rimWidth,
+                fresnelTune = fresnel,
+                innerTune = inner,
+                reflectionTune = reflection,
+                causticTune = caustic
+            )
+        }
+    }
+
+    val positioned = modifier.onGloballyPositioned { coords ->
+        if (sizePx != coords.size) sizePx = coords.size
+        val pos = coords.positionInRoot()
+        if (rootPos != pos) rootPos = pos
+    }
+    val shadowed = if (shadowElevation > 0.dp) {
+        positioned.shadow(
+            elevation = shadowElevation,
+            shape = shape,
+            clip = false,
+            ambientColor = Color.Black.copy(alpha = 0.42f),
+            spotColor = Color.Black.copy(alpha = 0.52f)
+        )
+    } else {
+        positioned
+    }
+
+    if (useShader && effect != null && backdrop != null) {
+        Spacer(
+            shadowed
+                .graphicsLayer {
+                    renderEffect = effect
+                    clip = true
+                    this.shape = shape
                 }
-                onDrawBehind {
-                    drawRoundRect(brush = base, cornerRadius = r)
-                    if (sheen != null) drawRoundRect(brush = sheen, cornerRadius = r)
-                    drawRoundRect(
-                        brush = rim,
-                        topLeft = Offset(stroke / 2f, stroke / 2f),
-                        size = Size(
-                            (size.width - stroke).coerceAtLeast(0f),
-                            (size.height - stroke).coerceAtLeast(0f)
-                        ),
-                        style = Stroke(stroke),
-                        cornerRadius = r
-                    )
-                    if (quality == GlassQuality.FULL) {
-                        drawRoundRect(
-                            color = colors.hairline,
-                            topLeft = Offset(stroke, stroke),
-                            size = Size(
-                                (size.width - stroke * 2f).coerceAtLeast(0f),
-                                (size.height - stroke * 2f).coerceAtLeast(0f)
-                            ),
-                            style = Stroke(stroke * 0.5f),
-                            cornerRadius = r
-                        )
+                .drawBehind {
+                    translate(left = -rootPos.x, top = -rootPos.y) {
+                        drawLayer(backdrop)
                     }
                 }
-            }
-    ) {
-        content()
+        )
+    } else {
+        Spacer(
+            shadowed
+                .clip(shape)
+                .drawWithCache {
+                    val r = CornerRadius(cornerRadius.toPx())
+                    val stroke = 1.dp.toPx()
+                    val lite = quality == GlassQuality.LITE
+                    if (lite) {
+                        val base = if (material == GlassMaterial.Tinted || customTint) {
+                            Brush.verticalGradient(
+                                listOf(bodyTint.copy(alpha = 0.90f), bodyTint.copy(alpha = 0.80f))
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                listOf(
+                                    PulseColors.surfaceTint.copy(alpha = 0.96f),
+                                    PulseColors.surfaceTint.copy(alpha = 0.92f)
+                                )
+                            )
+                        }
+                        onDrawBehind {
+                            drawRoundRect(brush = base, cornerRadius = r)
+                            drawRoundRect(
+                                color = colors.hairline,
+                                topLeft = Offset(stroke / 2f, stroke / 2f),
+                                size = Size(size.width - stroke, size.height - stroke),
+                                style = Stroke(stroke),
+                                cornerRadius = r
+                            )
+                        }
+                    } else {
+                        // 参考库 CSS fallback：半透明底 + 顶部微光 + 亮边，克制不发光
+                        val baseAlpha = if (material == GlassMaterial.Tinted) 0.96f else tintAlpha.coerceIn(0f, 0.94f)
+                        val base = Brush.verticalGradient(
+                            listOf(
+                                bodyTint.copy(alpha = (baseAlpha * 0.96f).coerceIn(0f, 0.96f)),
+                                bodyTint.copy(alpha = (baseAlpha * 0.90f).coerceIn(0f, 0.96f))
+                            )
+                        )
+                        val sheen = Brush.verticalGradient(
+                            0f to Color.White.copy(alpha = if (isLight) 0.16f else 0.10f),
+                            0.42f to Color.Transparent
+                        )
+                        val bottomShade = Brush.verticalGradient(
+                            0.62f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = if (isLight) 0.05f else 0.16f)
+                        )
+                        val rimBrush = Brush.verticalGradient(
+                            listOf(
+                                Color.White.copy(alpha = if (isLight) 0.78f else 0.42f),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = if (isLight) 0.08f else 0.22f)
+                            )
+                        )
+                        onDrawBehind {
+                            drawRoundRect(brush = base, cornerRadius = r)
+                            drawRoundRect(brush = sheen, cornerRadius = r)
+                            drawRoundRect(brush = bottomShade, cornerRadius = r)
+                            drawRoundRect(
+                                brush = rimBrush,
+                                topLeft = Offset(stroke / 2f, stroke / 2f),
+                                size = Size(size.width - stroke, size.height - stroke),
+                                style = Stroke(stroke),
+                                cornerRadius = r
+                            )
+                        }
+                    }
+                }
+        )
     }
-}
-
-/**
- * 兼容旧调用方的简易玻璃容器（无背景捕获，走渐变玻璃 + 细描边）。
- * 新代码优先使用 [LiquidGlassSurface]。
- */
-@Composable
-fun LiquidGlassBox(
-    modifier: Modifier = Modifier,
-    cornerRadius: Dp = 28.dp,
-    highlighted: Boolean = false,
-    content: @Composable BoxScope.() -> Unit = {}
-) {
-    LiquidGlassSurface(
-        modifier = modifier,
-        cornerRadius = cornerRadius,
-        tint = if (highlighted) GlassTheme.colors.tintStrong else GlassTheme.colors.tint,
-        tintAlpha = if (highlighted) 0.34f else 0.22f,
-        rimStrength = if (highlighted) 1.1f else 0.8f,
-        content = content
-    )
 }

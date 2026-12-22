@@ -382,6 +382,15 @@ fun AboutScreen(navController: NavController) {
             ComponentRow("Kotlin / Kotlin Coroutines", "Apache-2.0")
             Hairline()
             ComponentRow("字体 Sora、JetBrains Mono", "SIL OFL 1.1")
+            Hairline()
+            ComponentRow("液态玻璃效果参考：LiquidGlass（shenduzhiyou.com / TuDouPn LiquidGlass-Vue）", "MIT")
+            Hairline()
+            ComponentRow("液态玻璃光学上游：bilalgursen / liquid-glass", "MIT")
+            Spacer(Modifier.height(12.dp))
+            InfoBlock(
+                title = "液态玻璃效果致谢",
+                body = "本应用的底部导航栏、分段开关与操作按钮的液态玻璃视觉效果，参考并移植自 https://www.shenduzhiyou.com 的 LiquidGlass 组件库（作者 TuDouPn，开源仓库 TuDouPn/LiquidGlass-Vue，MIT 协议；其光学实现基于 bilalgursen/liquid-glass，MIT 协议）。我们在 Android 端以 AGSL 着色器重新实现了其折射、磨砂、边缘高光、内阴影与焦散等光学特性，并在「关于应用」中保留此出处说明，感谢原作者的优秀设计与开源分享。"
+            )
             Spacer(Modifier.height(12.dp))
             Text(
                 text = "以上组件均按其各自开源许可证使用；本应用不引入任何第三方统计、广告或追踪 SDK。",

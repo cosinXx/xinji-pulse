@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -62,17 +63,27 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import com.focusflow.app.algorithms.Availability
+import com.focusflow.app.design.glass.GlassMaterial
+import com.focusflow.app.design.glass.GlassQuality
+import com.focusflow.app.design.glass.GlassTheme
+import com.focusflow.app.design.glass.LiquidGlassBackdrop
 import com.focusflow.app.algorithms.FocusResult
 import com.focusflow.app.algorithms.MetricTrend
 import com.focusflow.app.algorithms.StressResult
@@ -107,6 +118,7 @@ import com.focusflow.app.timer.StudyUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
+import kotlin.math.roundToInt
 
 @Composable
 fun HomeScreen(
@@ -158,6 +170,21 @@ fun HomeScreen(
     }
     LaunchedEffect(pagerState.currentPage) { notice = null }
 
+    // 设备刚连接且尚未开始会话时自动展示生理监测卡
+    var wasConnected by remember { mutableStateOf(connected) }
+    LaunchedEffect(connected) {
+        if (connected && !wasConnected && activeMode == null) {
+            scope.launch { pagerState.animateScrollToPage(0) }
+        }
+        wasConnected = connected
+    }
+    // 普通计时进行中查看生理监测卡且设备已连接：原地升级为生理监测
+    LaunchedEffect(activeMode, pagerState.currentPage, connected) {
+        if (activeMode == StudyMode.TIMER_ONLY && pagerState.currentPage == 0 && connected) {
+            vm.enablePhysiologyForSession { msg -> notice = msg }
+        }
+    }
+
     val onEnd: () -> Unit = remember(navController, vm) {
         { vm.endStudy { id -> if (id != null) navController.navigate("report/$id") } }
     }
@@ -169,6 +196,7 @@ fun HomeScreen(
     val onOpenAlerts: () -> Unit = remember(navController) { { navController.navigate("alerts") } }
     val onOpenLab: () -> Unit = remember(navController) { { navController.navigate("lab") } }
     val onOpenReport: (Long) -> Unit = remember(navController) { { id -> navController.navigate("report/$id") } }
+    val onOpenPhysiology: () -> Unit = remember(navController) { { navController.navigate("physiology") } }
 
     Column(
         modifier = Modifier
@@ -205,9 +233,15 @@ fun HomeScreen(
         // ── 模式与实时状态卡：分段控件只负责切换「生理监测 / 普通计时」说明卡，不自动开始计时 ──
         ModeSegmentedControl(
             selectedIndex = pagerState.currentPage,
-            enabled = activeMode == null,
             onSelect = { index ->
-                scope.launch { pagerState.animateScrollToPage(index) }
+                notice = null
+                scope.launch {
+                    pagerState.animateScrollToPage(index)
+                    // 普通计时进行中切到生理监测：已连接则立即升级，未连接给出引导提示
+                    if (index == 0 && activeMode == StudyMode.TIMER_ONLY) {
+                        vm.enablePhysiologyForSession { msg -> notice = msg }
+                    }
+                }
             }
         )
         Spacer(Modifier.height(8.dp))
@@ -217,8 +251,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(416.dp),
-            pageSpacing = 12.dp,
-            userScrollEnabled = activeMode == null
+            pageSpacing = 12.dp
         ) { page ->
             Box(
                 modifier = Modifier
@@ -248,13 +281,17 @@ fun HomeScreen(
                         },
                         behaviorFocus = live?.behaviorFocus,
                         baseline = baseline,
-                        onFocusClick = onOpenTiming
+                        onFocusClick = onOpenTiming,
+                        onOpenPhysiology = onOpenPhysiology,
+                        onConnectDevice = onOpenDevice
                     )
                 } else {
                     TimerModeCard(
                         studying = studying,
                         paused = paused,
-                        studyState = studyState
+                        studyState = studyState,
+                        activePhysiology = activeMode == StudyMode.PHYSIOLOGY,
+                        connected = connected
                     )
                 }
             }
@@ -464,14 +501,14 @@ private fun HomeActionBar(
             Spacer(Modifier.height(7.dp))
             Text(
                 text = if (selectedMode == StudyMode.TIMER_ONLY) {
-                    "点击「开始计时」后自动进入专注页并开始计时；只记录专注时长，不采集心率。"
+                    "点击「开始计时」后自动进入专注页并开始计时；只记录专注时长，不采集心率。专注中连接心率设备后会自动升级为生理监测。"
                 } else {
                     "点击「开始专注」后自动进入专注页并开始生理监测；采集真实心率与 HRV，并基于行为数据估算专注力。"
                 },
                 color = PulseColors.textMuted,
                 fontSize = 10.sp,
                 lineHeight = 15.sp,
-                maxLines = 2,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -737,84 +774,106 @@ private fun PinnedDateBanner(
 
 /**
  * 学习模式分段控件：两个可点击的模式标签（生理监测 / 普通计时），
- * 点击或左右滑动模式卡都能切换；专注进行中锁定不可切换。
+ * 点击或左右滑动模式卡都能切换；专注进行中也可切换查看，
+ * 切换到生理监测且设备已连接时会把当前会话原地升级为生理监测。
  */
 @Composable
 private fun ModeSegmentedControl(
     selectedIndex: Int,
-    enabled: Boolean,
     onSelect: (Int) -> Unit
 ) {
     val options = remember { listOf("生理监测" to Icons.Rounded.Favorite, "普通专注计时" to Icons.Rounded.Timer) }
-    val containerShape = remember { RoundedCornerShape(14.dp) }
     val itemShape = remember { RoundedCornerShape(10.dp) }
     val safeIndex = selectedIndex.coerceIn(0, 1)
-    // 进度只在绘制阶段读取：药丸连续滑向目标项，不触发整块重组
+    // 进度只在绘制阶段读取：透镜药丸连续滑向目标项，不触发整块重组
     val pillProgress = androidx.compose.animation.core.animateFloatAsState(
         targetValue = safeIndex.toFloat(),
         animationSpec = com.focusflow.app.design.PulseMotion.springSnappy(),
         label = "segPill"
     )
-    Row(
+    val quality = GlassTheme.quality
+    val isLight = PulseColors.isLight
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    val density = LocalDensity.current
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(containerShape)
-            .background(PulseColors.panelTop.copy(alpha = 0.6f))
-            .border(1.dp, PulseColors.hairline, containerShape)
+            .onSizeChanged { boxSize = it }
             .drawBehind {
-                val pad = 4.dp.toPx()
-                val gap = 4.dp.toPx()
-                val w = ((size.width - pad * 2f - gap) / 2f).coerceAtLeast(0f)
-                val h = (size.height - pad * 2f).coerceAtLeast(0f)
-                if (w > 0f && h > 0f) {
-                    val x = pad + pillProgress.value * (w + gap)
-                    drawRoundRect(
-                        color = if (enabled) PulseColors.mint.copy(alpha = 0.16f)
-                        else PulseColors.textMuted.copy(alpha = 0.10f),
-                        topLeft = Offset(x, pad),
-                        size = Size(w, h),
-                        cornerRadius = CornerRadius(10.dp.toPx())
-                    )
-                }
-            }
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        options.forEachIndexed { index, (label, icon) ->
-            key(index, label) {
-                val active = index == safeIndex
-                val contentColor by androidx.compose.animation.animateColorAsState(
-                    targetValue = when {
-                        active -> PulseColors.mint
-                        !enabled -> PulseColors.textMuted.copy(alpha = 0.5f)
-                        else -> PulseColors.textSecondary
-                    },
-                    animationSpec = com.focusflow.app.design.PulseMotion.tweenStandard(),
-                    label = "segFg"
+                // 轨道：参考 GlassTabs 的中性半透明底（不做玻璃，只承载滑动透镜）
+                drawRoundRect(
+                    color = if (isLight) Color.Black.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.08f),
+                    cornerRadius = CornerRadius(14.dp.toPx())
                 )
-                val interaction = remember { MutableInteractionSource() }
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(itemShape)
-                        .clickable(
-                            interactionSource = interaction,
-                            indication = null,
-                            enabled = enabled
-                        ) { onSelect(index) }
-                        .padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = label,
-                        color = contentColor,
-                        fontSize = 12.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1
+            }
+    ) {
+        // 滑动透镜药丸：参考 GlassTravelLens，清晰玻璃折射背景 + 品牌色调 + 边缘光照
+        if (boxSize.width > 0 && boxSize.height > 0) {
+            val padPx = with(density) { 4.dp.toPx() }
+            val gapPx = with(density) { 4.dp.toPx() }
+            val pillW = ((boxSize.width - padPx * 2f - gapPx) / 2f).coerceAtLeast(1f)
+            val pillH = (boxSize.height - padPx * 2f).coerceAtLeast(1f)
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(padPx.roundToInt(), padPx.roundToInt()) }
+                    .size(with(density) { pillW.toDp() }, with(density) { pillH.toDp() })
+                    .graphicsLayer { translationX = pillProgress.value * (pillW + gapPx) }
+            ) {
+                LiquidGlassBackdrop(
+                    modifier = Modifier.matchParentSize(),
+                    cornerRadius = 10.dp,
+                    material = GlassMaterial.Clear,
+                    tintColor = PulseColors.mint,
+                    tintAlpha = when (quality) {
+                        GlassQuality.FULL -> if (isLight) 0.22f else 0.26f
+                        GlassQuality.LITE -> 0.90f
+                        else -> if (isLight) 0.28f else 0.32f
+                    },
+                    refraction = 0.72f,
+                    dispersion = 0.12f,
+                    blur = 0.dp,
+                    saturation = 1.35f,
+                    strength = 1f
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            options.forEachIndexed { index, (label, icon) ->
+                key(index, label) {
+                    val active = index == safeIndex
+                    val contentColor by androidx.compose.animation.animateColorAsState(
+                        targetValue = if (active) PulseColors.mint else PulseColors.textSecondary,
+                        animationSpec = com.focusflow.app.design.PulseMotion.tweenStandard(),
+                        label = "segFg"
                     )
+                    val interaction = remember { MutableInteractionSource() }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(itemShape)
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = null
+                            ) { onSelect(index) }
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = label,
+                            color = contentColor,
+                            fontSize = 12.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -835,7 +894,9 @@ private fun PhysiologyModeCard(
     focus: FocusResult? = null,
     behaviorFocus: FocusResult? = null,
     baseline: com.focusflow.app.algorithms.BaselineProfile? = null,
-    onFocusClick: (() -> Unit)? = null
+    onFocusClick: (() -> Unit)? = null,
+    onOpenPhysiology: (() -> Unit)? = null,
+    onConnectDevice: (() -> Unit)? = null
 ) {
     val hrFresh = lastReading?.let { System.currentTimeMillis() - it.timestamp <= StudySessionManager.HR_FRESH_MS } == true
     val hrValue = if (connected && hrFresh) lastReading?.bpm else null
@@ -847,7 +908,12 @@ private fun PhysiologyModeCard(
         else -> PulseColors.mint
     }
 
-    InkPanel(modifier = Modifier.fillMaxSize(), cornerRadius = PanelCorner, contentPadding = 16.dp) {
+    InkPanel(
+        modifier = Modifier.fillMaxSize(),
+        cornerRadius = PanelCorner,
+        contentPadding = 16.dp,
+        onClick = onOpenPhysiology
+    ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Bluetooth, contentDescription = null, tint = PulseColors.mint, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(6.dp))
@@ -1118,11 +1184,27 @@ private fun PhysiologyModeCard(
             }
             when {
                 paused -> MicroLabel("已暂停 ${TimeUtils.formatDurationHuman(studyState.pausedMs(System.currentTimeMillis()))}", color = PulseColors.amber)
+                studying && studyState.mode == StudyMode.TIMER_ONLY -> {
+                    if (connected) {
+                        MicroLabel("正在开启生理监测…", color = PulseColors.mint)
+                    } else {
+                        Text(
+                            text = "去连接开启生理监测 ›",
+                            color = PulseColors.mint,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { onConnectDevice?.invoke() }
+                        )
+                    }
+                }
                 studying -> MicroLabel(
                     text = if (ui.monitoringPhysiology) "生理监测进行中" else "未进行生理监测",
                     color = if (ui.monitoringPhysiology) PulseColors.mint else PulseColors.amber
                 )
-                else -> MicroLabel("连接设备后开始", color = PulseColors.textMuted)
+                else -> MicroLabel(if (connected) "点击查看心理检测" else "连接设备后开始", color = PulseColors.textMuted)
             }
         }
     }
@@ -1163,22 +1245,27 @@ private fun FocusDetectingBadge() {
 private fun TimerModeCard(
     studying: Boolean,
     paused: Boolean,
-    studyState: StudySessionManager.StudySessionState
+    studyState: StudySessionManager.StudySessionState,
+    activePhysiology: Boolean,
+    connected: Boolean
 ) {
     val timerActive = studying || paused
+    val accent = if (activePhysiology) PulseColors.mint else PulseColors.amber
     InkPanel(modifier = Modifier.fillMaxSize(), cornerRadius = PanelCorner, contentPadding = 16.dp) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Timer, contentDescription = null, tint = PulseColors.amber, modifier = Modifier.size(14.dp))
+            Icon(Icons.Rounded.Timer, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(6.dp))
-            MicroLabel("TIMER · 专注计时", color = PulseColors.amber.copy(alpha = 0.95f))
+            MicroLabel("TIMER · 专注计时", color = accent.copy(alpha = 0.95f))
             Spacer(Modifier.weight(1f))
             StatusPill(
                 text = when {
+                    activePhysiology && paused -> "已暂停"
+                    activePhysiology -> "生理监测中"
                     paused -> "已暂停"
                     studying -> "计时中"
                     else -> "不监测生理"
                 },
-                color = if (timerActive) PulseColors.amber else PulseColors.textSecondary
+                color = if (activePhysiology) PulseColors.mint else if (timerActive) PulseColors.amber else PulseColors.textSecondary
             )
         }
         Spacer(Modifier.height(8.dp))
@@ -1191,7 +1278,11 @@ private fun TimerModeCard(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "只记录专注时长，不采集心率、不生成生理与专注估算，也不会触发未专注、压力或断连提醒。",
+            text = when {
+                activePhysiology -> "本次会话已开启生理监测：持续采集心率与 HRV，并生成压力与专注力估算；本页仅显示时长信息。"
+                connected -> "只记录专注时长，不采集心率；已连接心率设备，可在上方切换到「生理监测」随时开启心率与压力采集。"
+                else -> "只记录专注时长，不采集心率、不生成生理与专注估算，也不会触发未专注、压力或断连提醒。"
+            },
             color = PulseColors.textMuted,
             fontSize = 11.sp,
             lineHeight = 16.sp
@@ -1199,11 +1290,11 @@ private fun TimerModeCard(
         Spacer(Modifier.height(14.dp))
         Hairline()
         Spacer(Modifier.height(12.dp))
-        TimerInfoRow(label = "记录内容", value = "专注时长与暂停时长")
+        TimerInfoRow(label = "记录内容", value = if (activePhysiology) "专注时长与生理数据" else "专注时长与暂停时长")
         Spacer(Modifier.height(10.dp))
-        TimerInfoRow(label = "生理与专注估算", value = "已关闭（不采集心率）")
+        TimerInfoRow(label = "生理与专注估算", value = if (activePhysiology) "已开启" else if (connected) "已关闭（可切换开启）" else "已关闭（不采集心率）")
         Spacer(Modifier.height(10.dp))
-        TimerInfoRow(label = "分心与压力提醒", value = "已关闭")
+        TimerInfoRow(label = "分心与压力提醒", value = if (activePhysiology) "已开启" else "已关闭")
         Spacer(Modifier.weight(1f))
         Hairline()
         Spacer(Modifier.height(8.dp))
@@ -1218,6 +1309,7 @@ private fun TimerModeCard(
             }
             when {
                 paused -> MicroLabel("已暂停 ${TimeUtils.formatDurationHuman(studyState.pausedMs(System.currentTimeMillis()))}", color = PulseColors.amber)
+                studying && activePhysiology -> MicroLabel("生理监测进行中", color = PulseColors.mint)
                 studying -> MicroLabel("普通专注计时进行中", color = PulseColors.amber)
                 else -> MicroLabel("准备好后开始计时", color = PulseColors.textMuted)
             }

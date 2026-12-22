@@ -8,20 +8,27 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import com.focusflow.app.design.glass.LocalAppBackdrop
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.focusflow.app.R
@@ -223,79 +230,99 @@ fun FocusFlowTheme(
 }
 
 /**
- * 全局背景：墨色渐变 + 极低饱和极光光晕 + 仪器感点阵。
- * 这是玻璃浮层的「底片」，也是页面氛围的来源；随主题自动切换。
+ * 全局背景：墨色渐变 + 极光光晕（薄荷 / 深青 / 暖琥珀）+ 仪器感点阵。
  *
- * V6.3 轻量化：极光由 3 层径向渐变精简为 2 层（品牌薄荷 + 深青，去掉暖琥珀层），
- * 点阵间距 28dp → 32dp，降低背景在全屏重绘时的片元与点数开销；全部笔刷与点集仍只在
- * drawWithCache 中构建一次。
+ * V6.7 起背景不再只是装饰：它会被录制进一个静态 [GraphicsLayer]（仅在尺寸 / 主题变化时重录），
+ * 通过 [LocalAppBackdrop] 提供给液态玻璃组件作为真实底片——玻璃卡片与底部导航在着色器中
+ * 折射 / 磨砂 / 色散的是这张真实背景，而不是半透明色块。
  */
 @Composable
 fun AppBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val backdropLayer = rememberGraphicsLayer()
+    // 记录上次录制的尺寸与主题，避免每帧重复录制底片
+    val recorded = remember { intArrayOf(0, 0, -1) }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .drawWithCache {
+            .drawWithContent {
                 val width = size.width
                 val height = size.height
-                val bgBrush = Brush.verticalGradient(PulseColors.bgGradient)
-                val mintColor = PulseColors.auroraMint
-                val deepColor = PulseColors.auroraDeep
-                val dotColor = PulseColors.dotColor
-                val strokeWidth = 1.4.dp.toPx()
+                val themeKey = if (PulseColors.isLight) 1 else 0
+                if (recorded[0] != width.toInt() || recorded[1] != height.toInt() || recorded[2] != themeKey) {
+                    recorded[0] = width.toInt()
+                    recorded[1] = height.toInt()
+                    recorded[2] = themeKey
 
-                val mintCenter = Offset(width * 0.08f, height * 0.04f)
-                val mintRadius = width * 0.90f
-                val auroraMintBrush = Brush.radialGradient(
-                    colors = listOf(mintColor, Color.Transparent),
-                    center = mintCenter,
-                    radius = mintRadius
-                )
-                val deepCenter = Offset(width * 1.02f, height * 0.30f)
-                val deepRadius = width * 0.72f
-                val auroraDeepBrush = Brush.radialGradient(
-                    colors = listOf(deepColor, Color.Transparent),
-                    center = deepCenter,
-                    radius = deepRadius
-                )
+                    val bgBrush = Brush.verticalGradient(PulseColors.bgGradient)
+                    val mintColor = PulseColors.auroraMint
+                    val deepColor = PulseColors.auroraDeep
+                    val amberColor = PulseColors.auroraAmber
+                    val dotColor = PulseColors.dotColor
+                    val strokeWidth = 1.4.dp.toPx()
 
-                val step = 32.dp.toPx()
-                val cols = if (step > 0f) ((width - step / 2f) / step).toInt().coerceAtLeast(0) + 1 else 0
-                val rows = if (step > 0f) ((height - step / 2f) / step).toInt().coerceAtLeast(0) + 1 else 0
-                val points = ArrayList<Offset>(cols * rows)
-                var y = step / 2f
-                while (y < height) {
-                    var x = step / 2f
-                    while (x < width) {
-                        points.add(Offset(x, y))
-                        x += step
+                    val mintCenter = Offset(width * 0.08f, height * 0.04f)
+                    val mintRadius = width * 0.95f
+                    val auroraMintBrush = Brush.radialGradient(
+                        colors = listOf(mintColor, Color.Transparent),
+                        center = mintCenter,
+                        radius = mintRadius
+                    )
+                    val deepCenter = Offset(width * 1.02f, height * 0.34f)
+                    val deepRadius = width * 0.82f
+                    val auroraDeepBrush = Brush.radialGradient(
+                        colors = listOf(deepColor, Color.Transparent),
+                        center = deepCenter,
+                        radius = deepRadius
+                    )
+                    val amberCenter = Offset(width * 0.12f, height * 0.86f)
+                    val amberRadius = width * 0.72f
+                    val auroraAmberBrush = Brush.radialGradient(
+                        colors = listOf(amberColor, Color.Transparent),
+                        center = amberCenter,
+                        radius = amberRadius
+                    )
+
+                    val step = 32.dp.toPx()
+                    val cols = if (step > 0f) ((width - step / 2f) / step).toInt().coerceAtLeast(0) + 1 else 0
+                    val rows = if (step > 0f) ((height - step / 2f) / step).toInt().coerceAtLeast(0) + 1 else 0
+                    val points = ArrayList<Offset>(cols * rows)
+                    var y = step / 2f
+                    while (y < height) {
+                        var x = step / 2f
+                        while (x < width) {
+                            points.add(Offset(x, y))
+                            x += step
+                        }
+                        y += step
                     }
-                    y += step
-                }
 
-                onDrawBehind {
-                    drawRect(brush = bgBrush)
-                    drawCircle(
-                        brush = auroraMintBrush,
-                        radius = mintRadius,
-                        center = mintCenter
-                    )
-                    drawCircle(
-                        brush = auroraDeepBrush,
-                        radius = deepRadius,
-                        center = deepCenter
-                    )
-                    drawPoints(
-                        points = points,
-                        pointMode = PointMode.Points,
-                        color = dotColor,
-                        strokeWidth = strokeWidth
-                    )
+                    backdropLayer.record(
+                        density = this,
+                        layoutDirection = layoutDirection,
+                        size = IntSize(width.toInt().coerceAtLeast(1), height.toInt().coerceAtLeast(1))
+                    ) {
+                        drawRect(brush = bgBrush, size = Size(width, height))
+                        drawCircle(brush = auroraMintBrush, radius = mintRadius, center = mintCenter)
+                        drawCircle(brush = auroraDeepBrush, radius = deepRadius, center = deepCenter)
+                        drawCircle(brush = auroraAmberBrush, radius = amberRadius, center = amberCenter)
+                        drawPoints(
+                            points = points,
+                            pointMode = PointMode.Points,
+                            color = dotColor,
+                            strokeWidth = strokeWidth
+                        )
+                    }
                 }
-            },
-        content = content
-    )
+                drawLayer(backdropLayer)
+                drawContent()
+            }
+    ) {
+        CompositionLocalProvider(LocalAppBackdrop provides backdropLayer) {
+            content()
+        }
+    }
 }
